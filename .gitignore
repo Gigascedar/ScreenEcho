@@ -1,0 +1,37 @@
+# Local documentation, design references, and release archives.
+/文档/
+/设计/
+/待手动删除/
+/archive/
+/dist*/
+/release/
+/release-v*/
+
+# Windows builds and archives. The app's .exe.config is source.
+*.exe
+*.dll
+*.pdb
+*.msi
+*.zip
+*.7z
+*.rar
+/bin/
+/obj/
+/.vs/
+
+# Local application state and diagnostic reports.
+recovery.json
+settings.json
+*.json.tmp
+*.log
+/self-test*.json
+/routing-test*.json
+/routing-test*.txt
+/test-error.txt
+/*-data/
+
+# Test runs may capture local paths, endpoint IDs, and window titles.
+# Only top-level test sources and scripts belong in the repository.
+/tests/*
+!/tests/*.cs
+!/tests/*.ps1
