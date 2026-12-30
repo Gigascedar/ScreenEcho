@@ -11,16 +11,35 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 namespace ScreenEcho {
-    public sealed class AppRule { public string Path; public bool Enabled=true; public bool Communications; }
+    public sealed class AppRule { public string Path; public bool Enabled=true; public bool Communications; public string Mode="follow", FixedEndpoint; }
     public sealed class Settings {
         public Dictionary<string,string> Bindings=new Dictionary<string,string>();
         public List<AppRule> Rules=new List<AppRule>();
         public int DelayMs=120; public double Scale=1.0;
         // Glass remains only to migrate configurations written before 0.3.5.
         public bool Glass=true,Motion=false,MotionConfirmed=false;
-        public string Style,GlassColor="#1C2229";
-        public bool KeepRunningOnClose=false;
+        public int AppearanceRevision; public string Style,GlassColor="#1C2229",Palette="champagne";
+        public bool KeepRunningOnClose=false; public string FallbackMode="keep",FallbackEndpoint; public List<AudioProfile> Profiles=new List<AudioProfile>(); public Dictionary<string,float> AppLimits=new Dictionary<string,float>(); public Dictionary<string,float> DeviceLimits=new Dictionary<string,float>();
     }
+
+    public sealed class AudioProfile {
+        public string Name;
+        public Dictionary<string,string> Bindings=new Dictionary<string,string>();
+        public List<AppRule> Rules=new List<AppRule>();
+        public int DelayMs=120;
+        public string FallbackMode="keep",FallbackEndpoint;
+    }
+    public static class RoutingModes {
+        public static string Mode(string mode){return mode=="fixed"?"fixed":mode=="windows"?"windows":"follow";}
+        public static string Fallback(string mode){return mode=="original"?"original":mode=="device"?"device":"keep";}
+        public static bool Available(string id,IEnumerable<Endpoint> endpoints){return !string.IsNullOrEmpty(id)&&endpoints.Any(e=>string.Equals(e.Id,id,StringComparison.OrdinalIgnoreCase));}
+        public static string Resolve(string target,string fallbackMode,string fallback,IEnumerable<Endpoint> devices){
+            if(Available(target,devices))return target;
+            return Fallback(fallbackMode)=="device"&&Available(fallback,devices)?fallback:null;
+        }
+        public static AppRule Clone(AppRule r){return new AppRule{Path=r.Path,Enabled=r.Enabled,Communications=r.Communications,Mode=Mode(r.Mode),FixedEndpoint=r.FixedEndpoint};}
+    }
+
     public sealed class Recovery { public string Path; public int Role; public string Original, LastWritten; public List<string> Written=new List<string>(); }
     public static class Store {
         // Keep the previous settings location so a rebrand never drops bindings or recovery records.

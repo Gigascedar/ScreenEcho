@@ -1,5 +1,8 @@
 ﻿using System;
 using System.Reflection;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Windows.Data;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -8,9 +11,34 @@ using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 
 namespace ScreenEcho {
+    public sealed class PalettePreset {
+        public readonly string Id,Name,SwatchA,SwatchB;
+        readonly string[] colors;
+        public static readonly string[] Tokens={"#1E2025","#292B32","#292B31","#34353D","#53535D","#44434A","#313239","#45454D","#46464C","#493F3C","#1C2025","#393337","#29383B","#353440","#42434B","#26272B","#D6B691","#92BDB7","#B5A8C4","#F1EDE8","#B9B8BE","#B6CAE1"};
+        PalettePreset(string id,string name,string a,string b,string[] c){Id=id;Name=name;SwatchA=a;SwatchB=b;colors=c;}
+        public string ColorFor(string token){int i=Array.IndexOf(Tokens,token.ToUpperInvariant());return i>=0?colors[i]:token;}
+        public static readonly PalettePreset[] All={
+            new PalettePreset("burgundy","勃艮第红与灰","#803B50","#B5B6BD",new[]{"#211E23","#2E292F","#2D272D","#3B333A","#59505B","#493E48","#352F36","#4A414A","#4B424C","#57303F","#201C22","#463039","#35353C","#3C333B","#49424B","#29242A","#D496AA","#B8BBC3","#C5A5B0","#F4EEF1","#C0B8C0","#D0BFCA"}),
+            new PalettePreset("lavender","薰衣草和天蓝","#B5A1DD","#8EC7DF",new[]{"#1E222C","#292D39","#292D39","#343949","#535B71","#444960","#313645","#454A5D","#454B60","#443D5A","#1C202B","#3D3651","#2C414D","#39374D","#42495C","#262A35","#C3B3E4","#9FCEE5","#B0A5CF","#F1F0F7","#BABDCD","#C3D5E5"}),
+            new PalettePreset("klein","克莱因蓝和爱马仕橙","#274FC8","#EA894B",new[]{"#1C2230","#272F40","#262E3D","#333F53","#506078","#40516A","#303B50","#414D63","#424F65","#343F64","#1B2231","#303E67","#49362D","#3A4255","#414D63","#242C3A","#8AA9F5","#F0AE7F","#A9B8D8","#F2F2F6","#BDC4D1","#BDD0F3"}),
+            new PalettePreset("champagne","暖灰与香槟金","#96918C","#D6B691",new[]{"#222122","#2F2D2D","#2E2C2D","#3A3736","#5B5552","#494441","#363331","#494441","#494541","#514336","#201E1E","#42382E","#393735","#433D37","#4B4542","#2A2827","#DEC29D","#BDB4A9","#C8AA89","#F4EEE8","#C6BDB5","#D7C7B8"})
+        };
+        public static PalettePreset Find(string id){foreach(var p in All)if(p.Id==id)return p;return All[3];}
+        public static string Normalize(string id){return Find(id).Id;}
+    }
     public static class Theme {
-        public static Brush Text=Brush("#F0F0F0"),Muted=Brush("#C3C3C3"),Cyan=Brush("#83D7F5");
-        public static Brush Brush(string color){return new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));}
+        sealed class ColorSlot:INotifyPropertyChanged { Color value;public Color Color{get{return value;}set{this.value=value;if(PropertyChanged!=null)PropertyChanged(this,new PropertyChangedEventArgs("Color"));}}public event PropertyChangedEventHandler PropertyChanged; }
+        static readonly Dictionary<string,SolidColorBrush> Shared=new Dictionary<string,SolidColorBrush>(StringComparer.OrdinalIgnoreCase);static readonly Dictionary<string,ColorSlot> Slots=new Dictionary<string,ColorSlot>(StringComparer.OrdinalIgnoreCase);
+        static PalettePreset palette=PalettePreset.Find(null);
+        public static Brush Text=Brush("#F1EDE8"),Muted=Brush("#B9B8BE"),Cyan=Brush("#92BDB7");
+        public static Brush RawBrush(string color){return new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));}
+        public static Brush Brush(string color){
+            if(Array.IndexOf(PalettePreset.Tokens,color.ToUpperInvariant())<0)return RawBrush(color);
+            SolidColorBrush b;if(!Shared.TryGetValue(color,out b)){var slot=new ColorSlot{Color=(Color)ColorConverter.ConvertFromString(palette.ColorFor(color))};Slots[color]=slot;b=new SolidColorBrush();BindingOperations.SetBinding(b,SolidColorBrush.ColorProperty,new Binding("Color"){Source=slot,Mode=BindingMode.OneWay});Shared[color]=b;}return b;
+        }
+        public static void ApplyPalette(string id){
+            palette=PalettePreset.Find(id);foreach(var p in Slots)p.Value.Color=(Color)ColorConverter.ConvertFromString(palette.ColorFor(p.Key));
+        }
         public static BitmapSource Art(string name){using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream(name)){var b=new BitmapImage();b.BeginInit();b.CacheOption=BitmapCacheOption.OnLoad;b.DecodePixelWidth=256;b.StreamSource=s;b.EndInit();b.Freeze();return b;}}
         public static TextBlock Label(string text,double size,Brush color=null){return new TextBlock{Text=text,FontSize=size,Foreground=color??Text,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};}
         public static FrameworkElement Glyph(string name,double size=20){
@@ -39,12 +67,12 @@ namespace ScreenEcho {
         }
     }
     public static class VisualTheme {
-        public const string Opaque="opaque",AcrylicFrosted="acrylic-frosted",AcrylicLiquid="acrylic-liquid";
+        public const string Studio="studio",Opaque="opaque",AcrylicFrosted="acrylic-frosted",AcrylicLiquid="acrylic-liquid";
         public static string NormalizeStyle(string style,bool legacyGlass){
-            if(style==Opaque||style==AcrylicFrosted||style==AcrylicLiquid)return style;
+            if(style==Studio||style==Opaque||style==AcrylicFrosted||style==AcrylicLiquid)return style;
             if(style=="transparent-acrylic")return AcrylicFrosted;
             if(style=="transparent-liquid")return AcrylicLiquid;
-            return legacyGlass?AcrylicLiquid:Opaque;
+            return Studio;
         }
         public static bool IsLiquid(string style){return style==AcrylicLiquid;}
         public static Color ParseColor(string hex){
@@ -57,7 +85,7 @@ namespace ScreenEcho {
         public static Color SurfaceColor(Color requested){double luminance=.2126*requested.R+.7152*requested.G+.0722*requested.B;return luminance>108?Mix(requested,Colors.Black,1-108/luminance):requested;}
         public static Brush Fill(string style,Color color){
             color=SurfaceColor(color);
-            if(style==Opaque)return new SolidColorBrush(Mix(color,Colors.Black,.18));
+            if(style==Studio)return Theme.Brush("#292B32");if(style==Opaque)return new SolidColorBrush(Mix(color,Colors.Black,.18));
             bool liquid=IsLiquid(style);
             Color top=Mix(color,Colors.White,liquid?.08:.19),middle=Mix(color,Colors.White,liquid?.24:.36),bottom=Mix(color,Colors.Black,.35);
             byte a=(byte)(liquid?106:116);
@@ -69,7 +97,7 @@ namespace ScreenEcho {
         }
         public static Brush ControlFill(string style,Color color){
             color=SurfaceColor(color);
-            if(style==Opaque)return new SolidColorBrush(Mix(color,Colors.White,.10));
+            if(style==Studio)return Theme.Brush("#34353D");if(style==Opaque)return new SolidColorBrush(Mix(color,Colors.White,.10));
             byte a=114;
             return new LinearGradientBrush(new GradientStopCollection{
                 new GradientStop(Alpha(Mix(color,Colors.White,.22),a),0),
@@ -88,7 +116,7 @@ namespace ScreenEcho {
             glint=new RadialGradientBrush(Color.FromArgb(52,245,245,245),Colors.Transparent){RadiusX=.6,RadiusY=.7,Center=new Point(.2,0),GradientOrigin=new Point(.2,0)};
             var shine=new Border{CornerRadius=new CornerRadius(radius),Background=glint,IsHitTestVisible=false};Children.Add(lens);Children.Add(tint);Children.Add(shine);Children.Add(rim);lens.IsHitTestVisible=tint.IsHitTestVisible=rim.IsHitTestVisible=false;
             MouseMove+=delegate(object sender,MouseEventArgs e){
-                if(!motion||style==VisualTheme.Opaque)return;
+                if(!motion||style==VisualTheme.Opaque||style==VisualTheme.Studio)return;
                 int now=Environment.TickCount;if(unchecked((uint)(now-lastMove))<32)return;lastMove=now;
                 var p=e.GetPosition(this);double x=p.X/Math.Max(1,ActualWidth),y=p.Y/Math.Max(1,ActualHeight);
                 glint.Center=glint.GradientOrigin=new Point(x,y);
@@ -98,7 +126,7 @@ namespace ScreenEcho {
         public void SetMaterial(string nextStyle,Color nextColor,bool animate){
             if(style==nextStyle&&color==nextColor&&motion==animate)return;
             style=nextStyle;color=nextColor;motion=animate;
-            pane.Fill=VisualTheme.Fill(style,color);
+            pane.Fill=VisualTheme.Fill(style,color);if(style==VisualTheme.Studio){tint.Background=Brushes.Transparent;glint.Opacity=0;rim.BorderBrush=Theme.Brush("#45454D");return;}
             bool liquid=VisualTheme.IsLiquid(style);
             tint.Background=style==VisualTheme.Opaque?Brushes.Transparent:(Brush)new LinearGradientBrush(Color.FromArgb((byte)(liquid?38:18),255,255,255),Color.FromArgb(3,255,255,255),90);
             glint.Opacity=style==VisualTheme.Opaque?0:liquid?1:.23;

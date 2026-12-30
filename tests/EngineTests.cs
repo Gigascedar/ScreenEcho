@@ -31,6 +31,112 @@ class EngineTests {
             engine.Rule(childPath,false,false);Until(()=>!state.Running&&!state.Apps[0].Enabled&&Audio.Sessions().Any(s=>s.Pid==child.Id&&s.State==1&&s.EndpointId==defaultId),"last rule off stops and restores");Check(true,"关闭最后一条规则停止跟随并恢复原输出");Command("move1");Thread.Sleep(400);Check(Audio.Sessions().Any(s=>s.Pid==child.Id&&s.State==1&&s.EndpointId==defaultId),"规则关闭后跨屏不再改动输出");engine.Rule(childPath,true,false);Until(()=>state.Running&&state.Apps[0].Monitor=="屏幕 1"&&state.Apps[0].Status=="已验证活动音频会话","rule on resumes automatically");
             Command("closefirst");Until(()=>state.Apps[0].WindowTitle.Contains("第二窗口"),"successor");Check(true,"关闭首窗口后剩余窗口接替");engine.Dispose();engine=null;Until(()=>Audio.Sessions().Any(s=>s.Pid==child.Id&&s.State==1&&s.EndpointId==defaultId),"exit restores output");state=null;engine=new RoutingEngine();engine.Changed+=s=>state=s;Until(()=>state!=null&&state.Running&&state.Apps.Count==1&&state.Apps[0].Enabled&&state.Apps[0].Status=="已验证活动音频会话","restart inherits enabled rule");Check(true,"重启软件后继承开启状态并自动跟随");
             engine.SetBinding(monitors[0].Id,other);Until(()=>Audio.Sessions().Any(s=>s.Pid==child.Id&&s.State==1&&s.EndpointId==other),"binding can change while following");engine.SetBinding(monitors[0].Id,defaultId);Until(()=>Audio.Sessions().Any(s=>s.Pid==child.Id&&s.State==1&&s.EndpointId==defaultId),"new binding routed back");Check(true,"跟随运行时可调整屏幕输出绑定");
+            // 1.0 policy tests limit the eligible focus background to our dedicated
+            // silent player only. No normal application or device master is changed.
+            Until(()=>state.Sessions.Any(s=>s.Pid==added.Id&&s.State==1&&s.VolumeAvailable)&&state.Sessions.Any(s=>s.Pid==child.Id&&s.State==1&&s.VolumeAvailable),"two isolated app sessions");
+            var background=state.Sessions.First(s=>s.Pid==added.Id&&s.State==1&&s.VolumeAvailable);
+            var foreground=state.Sessions.First(s=>s.Pid==child.Id&&s.State==1&&s.VolumeAvailable);
+            Func<AudioSession,float> volume=s=>Audio.Sessions(null,true,false).First(x=>x.Pid==s.Pid&&x.InstanceId==s.InstanceId&&x.EndpointId==s.EndpointId).Volume;
+            float foregroundBefore=volume(foreground),backgroundBefore=volume(background);
+            try{
+                engine.SetSessionLevel(background.EndpointId,background.InstanceId,background.Pid,.8f,null);
+                Until(()=>Math.Abs(volume(background)-.8f)<.025,"silent background set to test volume");
+                engine.StartFocus(childPath,.5f,new[]{addedPath});
+                Until(()=>state.FocusPath==childPath&&Math.Abs(volume(background)-.4f)<.025,"focus attenuates selected background");
+                Check(Math.Abs(volume(foreground)-foregroundBefore)<.025,"Focus preserves selected foreground volume");
+                Check(Store.Read("focus-recovery.json",new List<FocusRecovery>()).Any(r=>r.Pid==added.Id),"Focus writes recovery before reducing");
+                engine.StopFocus();Until(()=>state.FocusPath==null&&Math.Abs(volume(background)-.8f)<.025,"focus restore");
+                Check(true,"Ending focus restores original background level");
+                engine.StartFocus(childPath,.5f,new[]{addedPath});Until(()=>Math.Abs(volume(background)-.4f)<.025,"focus again");
+                Audio.ChangeSessionLevel(background.EndpointId,background.InstanceId,background.Pid,.55f,null);
+                Thread.Sleep(700);engine.StopFocus();Until(()=>state.FocusPath==null,"manual edit focus ended");
+                Check(Math.Abs(volume(background)-.55f)<.025,"Ending focus does not overwrite external manual volume");
+                engine.SetAppLimit(addedPath,.3f);Until(()=>Math.Abs(volume(background)-.3f)<.025,"app limit clamps existing volume");
+                engine.SetMixerVisible(false);Audio.ChangeSessionLevel(background.EndpointId,background.InstanceId,background.Pid,.9f,null);
+                Until(()=>Math.Abs(volume(background)-.3f)<.025,"hidden app cap clamps external volume increase");
+                Check(true,"Application cap is enforced in background and following continues");
+                engine.SetSessionLevel(background.EndpointId,background.InstanceId,background.Pid,.9f,null);Thread.Sleep(600);
+                Check(Math.Abs(volume(background)-.3f)<.025,"Mixer cannot exceed per-app maximum");
+                engine.SetAppLimit(addedPath,null);Until(()=>!state.Settings.AppLimits.ContainsKey(addedPath),"remove limit");
+                Check(Math.Abs(volume(background)-.3f)<.025,"Removing a cap never raises volume");
+                engine.SetDeviceLimit("simulated-offline-test-device",.4f);
+                Until(()=>state.Settings.DeviceLimits.ContainsKey("simulated-offline-test-device"),"offline device limit persists");
+                Check(Math.Abs(state.Settings.DeviceLimits["simulated-offline-test-device"]-.4f)<.001,"Device-specific cap stored without altering real master levels");
+                bool capWrite=false;engine.Post(delegate{
+                    var flags=BindingFlags.NonPublic|BindingFlags.Instance;var f=typeof(RoutingEngine).GetField("levels",flags);var oldLevels=f.GetValue(engine);
+                    try{f.SetValue(engine,new List<EndpointLevel>{new EndpointLevel{Id="simulated-offline-test-device",VolumeAvailable=true,Volume=.85f},new EndpointLevel{Id="control-device",VolumeAvailable=true,Volume=.8f}});
+                        typeof(RoutingEngine).GetMethod("ApplyDeviceCaps",flags).Invoke(engine,new object[]{new Action<string,float?,bool?>((id,v,m)=>{capWrite=id=="simulated-offline-test-device"&&v.HasValue&&Math.Abs(v.Value-.4f)<.001&&!m.HasValue;})});
+                    }finally{f.SetValue(engine,oldLevels);}
+                });
+                Until(()=>capWrite,"simulated device cap sends only target scalar, never mute");
+                Check(true,"Device cap clamps only the selected simulated endpoint");
+                engine.SetDeviceLimit("simulated-offline-test-device",null);
+                Check(Audio.DefaultId()==defaultId&&Audio.FormatFingerprint()==format,"Volume policies do not change default device or format");
+            }finally{
+                engine.StopFocus();engine.SetAppLimit(addedPath,null);engine.SetDeviceLimit("simulated-offline-test-device",null);
+                engine.SetSessionLevel(background.EndpointId,background.InstanceId,background.Pid,backgroundBefore,null);engine.SetMixerVisible(true);
+            }
+            Until(()=>Math.Abs(volume(background)-backgroundBefore)<.025,"isolated test app volume restored");
+            // v0.5.0: test only the silent test player; never change endpoint master levels.
+            Until(()=>state.Levels.Any(l=>l.Id==defaultId&&l.VolumeAvailable)&&state.Sessions.Any(s=>s.Pid==child.Id&&s.State==1&&s.VolumeAvailable),"mixer snapshot includes actual endpoint and session");
+            var selected=state.Sessions.First(s=>s.Pid==child.Id&&s.State==1&&s.VolumeAvailable);
+            try{
+                engine.SetSessionLevel(selected.EndpointId,selected.InstanceId,selected.Pid,.37f,null);
+                Until(()=>state.Sessions.Any(s=>s.InstanceId==selected.InstanceId&&s.VolumeAvailable&&Math.Abs(s.Volume-.37f)<.02f),"test session volume");
+                engine.SetSessionLevel(selected.EndpointId,selected.InstanceId,selected.Pid,null,true);
+                Until(()=>state.Sessions.Any(s=>s.InstanceId==selected.InstanceId&&s.VolumeAvailable&&s.Muted),"test session mute");
+                Check(true,"Isolated app level and mute round-trip");
+            }finally{engine.SetSessionLevel(selected.EndpointId,selected.InstanceId,selected.Pid,selected.Volume,selected.Muted);}
+            Until(()=>state.Sessions.Any(s=>s.InstanceId==selected.InstanceId&&Math.Abs(s.Volume-selected.Volume)<.02f&&s.Muted==selected.Muted),"test session level restored");
+            // Use identical WASAPI render path but generate zeros to avoid audible interruptions.
+            int self=Process.GetCurrentProcess().Id;
+            foreach(string endpoint in new[]{defaultId,other}){
+                Exception playbackError=null;using(var cancel=new CancellationTokenSource()){
+                    var tone=new Thread(delegate(){try{Audio.PlayDeviceTest(endpoint,true,cancel.Token);}catch(Exception ex){playbackError=ex;}});tone.IsBackground=true;tone.SetApartmentState(ApartmentState.MTA);tone.Start();
+                    try{
+                        Until(()=>Audio.Sessions().Any(s=>s.Pid==self&&s.State==1&&s.EndpointId==endpoint)||!tone.IsAlive,"silent test-tone stream becomes active on requested endpoint",4000);
+                        Check(playbackError==null&&Audio.Sessions().Any(s=>s.Pid==self&&s.State==1&&s.EndpointId==endpoint),"Direct WASAPI test stream reaches selected endpoint");
+                        Check(!Audio.Sessions().Any(s=>s.Pid==self&&s.State==1&&s.EndpointId!=endpoint),"No test stream on other endpoints");
+                    }finally{cancel.Cancel();if(!tone.Join(6000))throw new Exception("Playback did not stop");}
+                    Check(playbackError==null,"Device test stops cleanly");
+                }
+            }
+            var testWatch=Stopwatch.StartNew();Audio.PlayDeviceTest(defaultId,true,CancellationToken.None);
+            Check(testWatch.ElapsedMilliseconds>=800&&testWatch.ElapsedMilliseconds<5000,"Full test tone completes independently");
+            bool missingRejected=false;try{Audio.PlayDeviceTest("simulated-offline-test-endpoint",true,CancellationToken.None);}catch(InvalidOperationException){missingRejected=true;}
+            Check(missingRejected,"Unavailable test endpoint is rejected without fallback");
+            Check(Audio.DefaultId()==defaultId&&Audio.FormatFingerprint()==format,"Device test preserves default output and formats");
+            engine.SaveProfile("Test follow");
+            Until(()=>state.Settings.Profiles.Any(p=>p.Name=="Test follow"),"profile saved");
+            engine.SetRouteMode(childPath,"fixed",other);
+            Until(()=>state.Apps[0].Mode=="fixed"&&state.Apps[0].ActualEndpoints.Contains(other),"fixed route to target");
+            Command("move1");Thread.Sleep(500);
+            Check(Audio.Sessions().Any(s=>s.Pid==child.Id&&s.State==1&&s.EndpointId==other),"Fixed output does not follow monitor");
+            engine.SetTemporaryOutput(childPath,defaultId);
+            Until(()=>state.Apps[0].TemporaryEndpoint==defaultId&&state.Apps[0].ActualEndpoints.Contains(defaultId),"temporary override");
+            engine.SetTemporaryOutput(childPath,null);
+            Until(()=>state.Apps[0].TemporaryEndpoint==null&&state.Apps[0].ActualEndpoints.Contains(other),"clear temporary override");
+            Check(true,"Temporary output overrides and returns to rule");
+            engine.PauseAutomation(true);Until(()=>state.Paused,"paused");
+            Command("move1");Thread.Sleep(400);
+            Check(Audio.Sessions().Any(s=>s.Pid==child.Id&&s.State==1&&s.EndpointId==other),"Pause preserves current output");
+            engine.RestoreAllOutputs();
+            Until(()=>state.Paused&&!state.Running&&Audio.Sessions().Any(s=>s.Pid==child.Id&&s.State==1&&s.EndpointId==defaultId),"restore all without deleting rules");
+            Check(state.Apps[0].Enabled,"Restore keeps saved rules");
+            engine.PauseAutomation(false);Until(()=>!state.Paused&&state.Apps[0].ActualEndpoints.Contains(other),"resume fixed rule");
+            Check(true,"Resume restores previous automation");
+            engine.SetFallback("device",defaultId);
+            engine.SetRouteMode(childPath,"fixed","simulated-unavailable-device");
+            Until(()=>state.Apps[0].RequestedEndpoint=="simulated-unavailable-device"&&state.Apps[0].ActualEndpoints.Contains(defaultId),"offline fallback to selected device");
+            Check(true,"Offline target uses configured fallback");
+            engine.SetRouteMode(childPath,"windows",null);
+            Until(()=>!state.Apps[0].Enabled&&state.Apps[0].Mode=="windows"&&!state.Running,"Windows-managed mode");
+            Check(true,"Windows-managed output releases app route");
+            engine.LoadProfile("Test follow");
+            Until(()=>state.Running&&state.Apps[0].Mode=="follow"&&state.Apps[0].Enabled,"load saved profile");
+            engine.DeleteProfile("Test follow");
+            Until(()=>!state.Settings.Profiles.Any(p=>p.Name=="Test follow"),"profile deleted");
+            Check(true,"Profile restores rule and can be deleted");
             engine.Rule(childPath,false,false);Until(()=>!state.Running&&!state.Apps[0].Enabled,"rule disabled before restart");engine.Dispose();engine=null;
             var stale=Store.Read("recovery.json",new List<Recovery>());using(var policy=new AudioPolicy()){string written=AudioPolicy.Pack(other);foreach(int role in new[]{0,1})stale.Add(new Recovery{Path=childPath,Role=role,Original=policy.GetRaw(child.Id,role),LastWritten=written,Written=new List<string>{written}});Store.Write("recovery.json",stale);foreach(int role in new[]{0,1})policy.SetRaw(child.Id,role,written);}
             state=null;engine=new RoutingEngine();engine.Changed+=s=>state=s;Until(()=>state!=null&&state.Apps.Count==1&&!state.Apps[0].Enabled&&!state.Running&&state.RecoveryCount==1&&Audio.Sessions().Any(s=>s.Pid==child.Id&&s.State==1&&s.EndpointId==defaultId),"disabled rule auto-recovers stale route",10000);Check(true,"重启软件后继承关闭状态且不接管输出");Check(true,"无全局恢复按钮时自动处理关闭规则的历史恢复记录");Check(Audio.DefaultId()==defaultId,"独立测试进程看到的默认输出未改变");Check(Audio.FormatFingerprint()==format,"所有设备默认格式未改变");var remaining=Store.Read("recovery.json",new List<Recovery>());Check(remaining.Count==1&&remaining[0].LastWritten=="historical-test","本次路由恢复完成且历史记录保留");

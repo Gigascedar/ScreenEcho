@@ -4,10 +4,10 @@ using System.Runtime.InteropServices;
 
 namespace ScreenEcho {
     public sealed class Endpoint {
-        public string Id, Name, Format;
+        public string Id, Name, Format; public string FormatDisplay; public bool DefaultMultimedia, DefaultCommunications;
         public override string ToString() { return Name; }
     }
-    public sealed class AudioSession { public int Pid, State; public string EndpointId, InstanceId; }
+    public sealed class AudioSession { public int Pid, State; public string EndpointId, InstanceId, Path, Name; public bool VolumeAvailable, MeterAvailable, Muted; public float Volume, Peak; }
     public static class Com {
         public static T Method<T>(IntPtr instance,int slot) where T:class { return Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(Marshal.ReadIntPtr(instance),slot*IntPtr.Size),typeof(T)) as T; }
         public static void Check(int hr) { if(hr<0) Marshal.ThrowExceptionForHR(hr); }
@@ -18,7 +18,7 @@ namespace ScreenEcho {
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] public delegate int Pointer(IntPtr self,out IntPtr value);
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] public delegate int State(IntPtr self,out int value);
     }
-    public static class Audio {
+    public static partial class Audio {
         [StructLayout(LayoutKind.Sequential)] struct PropertyKey { public Guid fmt; public uint pid; public PropertyKey(string f,uint p){fmt=new Guid(f);pid=p;} }
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int EnumEndpoints(IntPtr self,int flow,uint mask,out IntPtr collection);
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int DefaultEndpoint(IntPtr self,int flow,int role,out IntPtr device);
@@ -36,7 +36,7 @@ namespace ScreenEcho {
         }
         public static string DefaultId() { IntPtr e=Enumerator(),d=IntPtr.Zero;try{Com.Check(Com.Method<DefaultEndpoint>(e,4)(e,0,1,out d));return Id(d);}finally{Com.Release(d);Com.Release(e);} }
         public static List<Endpoint> Endpoints() {
-            var result=new List<Endpoint>(); VisitDevices(delegate(IntPtr d){string format=null;try{format=ReadFormat(d);}catch(COMException){}catch(InvalidOperationException){}result.Add(new Endpoint{Id=Id(d),Name=Name(d),Format=format}); });return result;
+            var result=new List<Endpoint>(); string ordinary=DefaultIdForRole(1),communications=DefaultIdForRole(2); VisitDevices(delegate(IntPtr d){string format=null;try{format=ReadFormat(d);}catch(COMException){}catch(InvalidOperationException){}string id=Id(d);result.Add(new Endpoint{Id=id,Name=Name(d),Format=format,FormatDisplay=FormatLabel(format),DefaultMultimedia=id==ordinary,DefaultCommunications=id==communications}); });return result;
         }
         static string ReadFormat(IntPtr device){
             IntPtr store=IntPtr.Zero,pv=Marshal.AllocCoTaskMem(24);for(int i=0;i<24;i++)Marshal.WriteByte(pv,i,0);
@@ -54,7 +54,7 @@ namespace ScreenEcho {
             }finally{Com.Release(c);Com.Release(e);}
         }
         public static bool TransientDeviceError(Exception ex){return ex.HResult==unchecked((int)0x88890004)||ex.HResult==unchecked((int)0x88890010)||ex.HResult==unchecked((int)0x80070490)||ex.HResult==unchecked((int)0x800706BA);}
-        public static List<AudioSession> Sessions(Action<string,Exception> unavailable=null) {
+        public static List<AudioSession> Sessions(Action<string,Exception> unavailable=null,bool includeLevels=false,bool includeMeters=true) {
             var result=new List<AudioSession>();
             VisitDevices(delegate(IntPtr d){
                 IntPtr manager=IntPtr.Zero,en=IntPtr.Zero;
@@ -65,7 +65,7 @@ namespace ScreenEcho {
                     for(uint i=0;i<n;i++) {IntPtr s=IntPtr.Zero,s2=IntPtr.Zero;try {
                         Com.Check(Com.Method<Com.Item>(en,4)(en,i,out s));var g=new Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d");Com.Check(Marshal.QueryInterface(s,ref g,out s2));
                         uint pid;int state;Com.Check(Com.Method<Com.Count>(s2,14)(s2,out pid));Com.Check(Com.Method<Com.State>(s2,3)(s2,out state));
-                        if(pid!=0){IntPtr instance=IntPtr.Zero;string identity;try{Com.Check(Com.Method<Com.Pointer>(s2,13)(s2,out instance));identity=Marshal.PtrToStringUni(instance);}finally{if(instance!=IntPtr.Zero)Marshal.FreeCoTaskMem(instance);}result.Add(new AudioSession{Pid=(int)pid,State=state,EndpointId=id,InstanceId=identity});}
+                        if(pid!=0){IntPtr instance=IntPtr.Zero;string identity;try{Com.Check(Com.Method<Com.Pointer>(s2,13)(s2,out instance));identity=Marshal.PtrToStringUni(instance);}finally{if(instance!=IntPtr.Zero)Marshal.FreeCoTaskMem(instance);}var item=new AudioSession{Pid=(int)pid,State=state,EndpointId=id,InstanceId=identity};if(includeLevels&&state!=2)QuerySessionLevels(s2,item,includeMeters);result.Add(item);}
                     }catch(Exception ex){if(!TransientDeviceError(ex))throw;if(unavailable!=null)unavailable(id,ex);}finally{Com.Release(s2);Com.Release(s);} }
                 }catch(Exception ex){if(!TransientDeviceError(ex))throw;if(unavailable!=null)unavailable(Id(d),ex);}finally{Com.Release(en);Com.Release(manager);}
             });return result;

@@ -1,7 +1,7 @@
 ﻿param(
-    [string]$Release = 'release-v0.4.4',
-    [string]$TestSource = 'RuleScrollSmoke.cs',
-    [string]$Output = 'scroll-v044'
+    [string]$Release = 'release-v1.0.3',
+    [string]$TestSource = 'WorkbenchSmoke.cs',
+    [string]$Output = 'ui-v103'
 )
 $ErrorActionPreference = 'Stop'
 $taskRoot = Split-Path -Parent $PSScriptRoot
