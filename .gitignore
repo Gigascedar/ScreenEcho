@@ -30,8 +30,5 @@ settings.json
 /test-error.txt
 /*-data/
 
-# Test runs may capture local paths, endpoint IDs, and window titles.
-# Only top-level test sources and scripts belong in the repository.
-/tests/*
-!/tests/*.cs
-!/tests/*.ps1
+# Local test sources and generated test artifacts are excluded.
+/tests/

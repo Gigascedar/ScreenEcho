@@ -34,25 +34,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 默认输出目录为 `release-v1.0.3\`，包含 `ScreenEcho.exe`、`ScreenEcho.exe.config`、`THIRD-PARTY-NOTICES.txt` 与 `fonts\`。
 
-## 测试与自检
+## 自检
 
 - **只读自检**：
   ```powershell
   .\release-v1.0.3\ScreenEcho.exe --self-test "$PWD\self-test.json"
   ```
   验证跨屏最大交集、负坐标、四屏布局、120 ms 防抖与限速、首窗口策略、设备/显示器枚举及内部接口可用性。
-- **静音进程路由测试**（依赖 `build.ps1` 同时编出的 `tests\DefaultProbe.exe`）：
-  ```powershell
-  .\release-v1.0.3\ScreenEcho.exe --routing-test "$PWD\routing-test.json"
-  ```
-- **双屏引擎集成测试**（会短暂拉起静音测试播放器窗口）：
-  ```powershell
-  powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-engine-tests.ps1
-  ```
-- **UI 冒烟测试**：
-  ```powershell
-  powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-ui-test.ps1
-  ```
 - **独立预览模式**：将主程序重命名为 `ScreenEcho.Preview.exe` 启动时，配置与日志读写隔离到同目录 `ScreenEcho.Preview-data\`，不会改动正式规则。
 
 ## 配置与已知边界
